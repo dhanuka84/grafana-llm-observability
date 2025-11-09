@@ -1,0 +1,101 @@
+version: "3.9"
+services:
+  grafana:
+    image: grafana/grafana:latest
+    container_name: grafana
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_INSTALL_PLUGINS: grafana-llm-app
+      GF_PATHS_PROVISIONING: /etc/grafana/provisioning
+    volumes:
+      - grafana-storage:/var/lib/grafana
+      - ./provisioning/datasources:/etc/grafana/provisioning/datasources
+      - ./provisioning/dashboards:/etc/grafana/provisioning/dashboards
+      - ./dashboards:/var/lib/grafana/dashboards
+    depends_on:
+      - prometheus
+      - loki
+  ollama:
+    image: ollama/ollama:latest
+    container_name: ollama
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama-storage:/root/.ollama
+    healthcheck:
+      test: ["CMD", "bash", "-lc", "curl -sS http://localhost:11434/api/tags >/dev/null"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+  mcp:
+    image: mcp/grafana:latest
+    container_name: mcp-grafana
+    ports:
+      - "8000:8000"
+    environment:
+      GRAFANA_SERVICE_ACCOUNT_TOKEN: "glsa_nMFScYVgJRpOWlxcTneJhWbLdqUx2XHs_f5aea58c"
+      GRAFANA_URL: "http://grafana:3000"
+    depends_on:
+      - grafana
+    healthcheck:
+      test: ["CMD", "bash", "-lc", "wget -qO- http://localhost:8000/healthz | grep -q '^ok$'"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: prometheus
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.retention.time=2d"
+      - "--web.enable-lifecycle"
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+  node-exporter:
+    image: quay.io/prometheus/node-exporter:latest
+    container_name: node-exporter
+    ports:
+      - "9100:9100"
+    restart: unless-stopped
+    command:
+      - --path.procfs=/host/proc
+      - --path.sysfs=/host/sys
+      - --path.rootfs=/host
+      - --no-collector.wifi
+      - --collector.filesystem.ignored-mount-points
+      - ^/(dev|proc|sys|var/lib/docker/.+|var/lib/containerd/.+|run/.+|mnt/.+|var/lib/kubelet/.+)($|/)
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/host:ro
+  loki:
+    image: grafana/loki:2.9.6
+    container_name: loki
+    command: [ "-config.file=/etc/loki/local-config.yaml" ]
+    ports:
+      - "3100:3100"
+    volumes:
+      - ./loki/local-config.yaml:/etc/loki/local-config.yaml:ro
+      - loki-data:/loki
+  promtail:
+    image: grafana/promtail:2.9.6
+    container_name: promtail
+    command: [ "-config.file=/etc/promtail/config.yml" ]
+    volumes:
+      - ./promtail/config.yml:/etc/promtail/config.yml:ro
+      - ${DOCKER_ROOT}/containers:/var/lib/docker/containers:ro
+      - /var/log:/var/log:ro
+    depends_on:
+      - loki
+
+volumes:
+  grafana-storage:
+  ollama-storage:
+  prometheus-data:
+  loki-data:
